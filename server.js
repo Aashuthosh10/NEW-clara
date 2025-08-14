@@ -14,6 +14,7 @@ require('dotenv').config();
 const User = require('./models/User');
 const Call = require('./models/Call');
 const Conversation = require('./models/Conversation');
+const Timetable = require('./models/Timetable');
 
 // Import Gemini AI
 const { queryGemini } = require('./geminiApi');
@@ -22,12 +23,21 @@ const { queryGemini } = require('./geminiApi');
 const CollegeAI = require('./services/collegeAI');
 const collegeRoutes = require('./routes/college');
 
+// Import Timetable Query Handler
+const TimetableQueryHandler = require('./services/timetableQueryHandler');
+
 // Import n8n Integration
 const n8nRoutes = require('./routes/n8n');
 const N8nService = require('./services/n8nService');
 
+// Import Timetable routes
+const timetableRoutes = require('./routes/timetable');
+
 // Initialize College AI
 const collegeAI = new CollegeAI();
+
+// Initialize Timetable Query Handler
+const timetableQueryHandler = new TimetableQueryHandler();
 
 // Initialize n8n Service
 const n8nService = new N8nService();
@@ -58,6 +68,19 @@ const isCollegeQuery = (message) => {
   
   const lowerMessage = message.toLowerCase();
   return collegeKeywords.some(keyword => lowerMessage.includes(keyword));
+};
+
+// Helper function to detect timetable-related queries
+const isTimetableQuery = (message) => {
+  const timetableKeywords = [
+    'schedule', 'timetable', 'class', 'free', 'available', 'busy', 'teaching',
+    'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday',
+    'room', 'lab', 'office hours', 'when does', 'what classes',
+    'mr.', 'mrs.', 'ms.', 'dr.', 'prof.'
+  ];
+  
+  const lowerMessage = message.toLowerCase();
+  return timetableKeywords.some(keyword => lowerMessage.includes(keyword));
 };
 
 // Security middleware
@@ -546,11 +569,21 @@ io.on('connection', (socket) => {
         }
       }
 
-      // Generate AI response using College AI for college-specific queries
+      // Generate AI response using appropriate AI service
       let aiResponse;
       
+      // Check if this is a timetable-related query
+      if (isTimetableQuery(message)) {
+        try {
+          console.log('📅 Processing timetable query...');
+          aiResponse = await timetableQueryHandler.processTimetableQuery(message);
+        } catch (error) {
+          console.error('Timetable query error, falling back to Gemini:', error);
+          aiResponse = await generateResponse(message, sessionId);
+        }
+      }
       // Check if this is a college-related query
-      if (isCollegeQuery(message)) {
+      else if (isCollegeQuery(message)) {
         try {
           aiResponse = await collegeAI.processQuery(message, sessionId);
         } catch (error) {
@@ -627,6 +660,9 @@ app.use('/api/college', collegeRoutes);
 
 // n8n Integration routes
 app.use('/api/n8n', n8nRoutes);
+
+// Timetable routes
+app.use('/api/timetable', timetableRoutes);
 
 // Authentication routes
 app.post('/api/auth/register', async (req, res) => {

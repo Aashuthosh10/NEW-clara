@@ -62,22 +62,8 @@
             </header>
 
             <div class="dashboard-content">
-                <!-- Left Panel - Call Queue -->
-                <div class="left-panel">
-                    <div class="panel-header">
-                        <h2><i class="fas fa-phone"></i> Call Queue</h2>
-                        <span class="badge" id="waitingCount">0</span>
-                    </div>
-                    <div class="call-queue" id="callQueue">
-                        <div class="empty-state">
-                            <i class="fas fa-phone-slash"></i>
-                            <p>No waiting calls</p>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Center Panel - Video Call -->
-                <div class="center-panel">
+                <!-- Top Left - Video Call Panel -->
+                <div class="video-call-panel">
                     <div class="video-container" id="videoContainer">
                         <div class="video-placeholder">
                             <i class="fas fa-video"></i>
@@ -121,8 +107,72 @@
                     </div>
                 </div>
 
-                <!-- Right Panel - Call History -->
-                <div class="right-panel">
+                <!-- Top Right - Call Queue Panel -->
+                <div class="call-queue-panel">
+                    <div class="panel-header">
+                        <h2><i class="fas fa-phone"></i> Call Queue</h2>
+                        <span class="badge" id="waitingCount">0</span>
+                    </div>
+                    <div class="call-queue" id="callQueue">
+                        <div class="empty-state">
+                            <i class="fas fa-phone-slash"></i>
+                            <p>No waiting calls</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bottom Left - Weekly Timetable Panel -->
+                <div class="weekly-timetable-panel">
+                    <div class="panel-header">
+                        <h2><i class="fas fa-calendar-week"></i> Weekly Timetable</h2>
+                        <div class="timetable-controls">
+                            <button id="refreshTimetableBtn" class="btn btn-secondary btn-sm">
+                                <i class="fas fa-sync-alt"></i> Refresh
+                            </button>
+                            <button id="addTimeSlotBtn" class="btn btn-primary btn-sm">
+                                <i class="fas fa-plus"></i> Add Slot
+                            </button>
+                        </div>
+                    </div>
+                    <div class="timetable-section">
+                        <!-- Academic Info -->
+                        <div class="academic-info">
+                            <h3>Academic Period</h3>
+                            <div class="info-grid">
+                                <div class="info-item">
+                                    <label>Year:</label>
+                                    <span id="academicYear">2024-25</span>
+                                </div>
+                                <div class="info-item">
+                                    <label>Semester:</label>
+                                    <span id="semester">1</span>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Timetable Tabs -->
+                        <div class="timetable-tabs">
+                            <button class="tab-btn active" data-day="monday">Mon</button>
+                            <button class="tab-btn" data-day="tuesday">Tue</button>
+                            <button class="tab-btn" data-day="wednesday">Wed</button>
+                            <button class="tab-btn" data-day="thursday">Thu</button>
+                            <button class="tab-btn" data-day="friday">Fri</button>
+                            <button class="tab-btn" data-day="saturday">Sat</button>
+                        </div>
+                        
+                        <!-- Weekly Timetable Content -->
+                        <div class="weekly-timetable-container" id="weeklyTimetableContainer">
+                            <div class="empty-state">
+                                <i class="fas fa-calendar-plus"></i>
+                                <p>No timetable entries yet</p>
+                                <p>Click "Add Slot" to create your schedule</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bottom Right - Call History Panel -->
+                <div class="call-history-panel">
                     <div class="panel-header">
                         <h2><i class="fas fa-history"></i> Call History</h2>
                     </div>
@@ -139,6 +189,77 @@
 
     <!-- Notifications -->
     <div id="notificationContainer" class="notification-container"></div>
+
+    <!-- Timetable Modal -->
+    <div id="timetableModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2><i class="fas fa-calendar-plus"></i> Add Time Slot</h2>
+                <span class="close">&times;</span>
+            </div>
+            <form id="timeSlotForm" class="modal-form">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="slotDay">Day</label>
+                        <select id="slotDay" name="day" required>
+                            <option value="monday">Monday</option>
+                            <option value="tuesday">Tuesday</option>
+                            <option value="wednesday">Wednesday</option>
+                            <option value="thursday">Thursday</option>
+                            <option value="friday">Friday</option>
+                            <option value="saturday">Saturday</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="slotType">Type</label>
+                        <select id="slotType" name="type" required>
+                            <option value="lecture">Lecture</option>
+                            <option value="lab">Lab</option>
+                            <option value="tutorial">Tutorial</option>
+                            <option value="seminar">Seminar</option>
+                            <option value="office-hours">Office Hours</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="startTime">Start Time</label>
+                        <input type="time" id="startTime" name="startTime" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="endTime">End Time</label>
+                        <input type="time" id="endTime" name="endTime" required>
+                    </div>
+                </div>
+                
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="subject">Subject</label>
+                        <input type="text" id="subject" name="subject" placeholder="e.g., Data Structures" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="room">Room</label>
+                        <input type="text" id="room" name="room" placeholder="e.g., Lab 101" required>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label for="className">Class</label>
+                    <input type="text" id="className" name="class" placeholder="e.g., CSE 3rd Year" required>
+                </div>
+                
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-save"></i> Save Slot
+                    </button>
+                    <button type="button" class="btn btn-secondary" id="cancelSlotBtn">
+                        Cancel
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <script src="/socket.io/socket.io.js"></script>
     <script src="staff-script.js"></script>

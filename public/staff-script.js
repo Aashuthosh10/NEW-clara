@@ -43,6 +43,15 @@ class StaffDashboard {
         this.acceptBtn = document.getElementById('acceptBtn');
         this.rejectBtn = document.getElementById('rejectBtn');
         this.callNotes = document.getElementById('callNotes');
+        
+        // Timetable elements
+        this.addTimeSlotBtn = document.getElementById('addTimeSlotBtn');
+        this.refreshTimetableBtn = document.getElementById('refreshTimetableBtn');
+        this.timetableModal = document.getElementById('timetableModal');
+        this.timeSlotForm = document.getElementById('timeSlotForm');
+        this.weeklyTimetableContainer = document.getElementById('weeklyTimetableContainer');
+        this.academicYear = document.getElementById('academicYear');
+        this.semester = document.getElementById('semester');
     }
 
     bindEvents() {
@@ -60,6 +69,30 @@ class StaffDashboard {
         // Decision buttons
         this.acceptBtn.addEventListener('click', () => this.makeDecision('accepted'));
         this.rejectBtn.addEventListener('click', () => this.makeDecision('rejected'));
+        
+        // Timetable controls
+        this.addTimeSlotBtn.addEventListener('click', () => this.openTimetableModal());
+        this.refreshTimetableBtn.addEventListener('click', () => this.refreshTimetable());
+        this.timeSlotForm.addEventListener('submit', (e) => this.handleTimeSlotSubmit(e));
+        
+        // Modal close events
+        const closeBtn = this.timetableModal.querySelector('.close');
+        const cancelBtn = document.getElementById('cancelSlotBtn');
+        closeBtn.addEventListener('click', () => this.closeTimetableModal());
+        cancelBtn.addEventListener('click', () => this.closeTimetableModal());
+        
+        // Close modal when clicking outside
+        window.addEventListener('click', (e) => {
+            if (e.target === this.timetableModal) {
+                this.closeTimetableModal();
+            }
+        });
+        
+        // Timetable tab functionality
+        const tabBtns = document.querySelectorAll('.tab-btn');
+        tabBtns.forEach(btn => {
+            btn.addEventListener('click', () => this.switchTimetableTab(btn));
+        });
     }
 
     setupSocketListeners() {
@@ -339,6 +372,12 @@ class StaffDashboard {
 
     async loadCallHistory() {
         try {
+            // Check if callHistory element exists
+            if (!this.callHistory) {
+                console.warn('Call history element not found, skipping call history load');
+                return;
+            }
+
             const response = await fetch('/api/calls/my-calls', {
                 headers: {
                     'Authorization': `Bearer ${localStorage.getItem('token')}`
@@ -355,6 +394,12 @@ class StaffDashboard {
     }
 
     displayCallHistory(calls) {
+        // Check if callHistory element exists
+        if (!this.callHistory) {
+            console.warn('Call history element not found, cannot display call history');
+            return;
+        }
+
         this.callHistory.innerHTML = '';
         
         if (calls.length === 0) {
@@ -400,6 +445,484 @@ class StaffDashboard {
             notification.remove();
         }, 5000);
     }
+
+    // ===== TIMETABLE MANAGEMENT METHODS =====
+
+    /**
+     * Open the timetable modal
+     */
+    openTimetableModal() {
+        this.timetableModal.style.display = 'block';
+        this.loadCurrentTimetable();
+    }
+
+    /**
+     * Close the timetable modal
+     */
+    closeTimetableModal() {
+        this.timetableModal.style.display = 'none';
+        this.timeSlotForm.reset();
+    }
+
+    /**
+     * Handle time slot form submission
+     */
+    async handleTimeSlotSubmit(e) {
+        e.preventDefault();
+        
+        const formData = new FormData(this.timeSlotForm);
+        const slotData = {
+            day: formData.get('day'),
+            type: formData.get('type'),
+            startTime: formData.get('startTime'),
+            endTime: formData.get('endTime'),
+            subject: formData.get('subject'),
+            room: formData.get('room'),
+            class: formData.get('class')
+        };
+
+        try {
+            await this.addTimeSlot(slotData);
+            this.closeTimetableModal();
+            this.showNotification('Time slot added successfully!', 'success');
+        } catch (error) {
+            this.showNotification(`Failed to add time slot: ${error.message}`, 'error');
+        }
+    }
+
+    /**
+     * Add a new time slot to the timetable
+     */
+    async addTimeSlot(slotData) {
+        const token = localStorage.getItem('token');
+        if (!token) {
+            throw new Error('Authentication required');
+        }
+
+        // Get current timetable
+        const currentTimetable = await this.getCurrentTimetable();
+        
+        // Add new slot to the appropriate day
+        let daySchedule = currentTimetable.schedule.find(s => s.day === slotData.day);
+        if (!daySchedule) {
+            daySchedule = { day: slotData.day, timeSlots: [] };
+            currentTimetable.schedule.push(daySchedule);
+        }
+
+        // Add the new time slot
+        daySchedule.timeSlots.push({
+            startTime: slotData.startTime,
+            endTime: slotData.endTime,
+            subject: slotData.subject,
+            room: slotData.room,
+            class: slotData.class,
+            type: slotData.type
+        });
+
+        // Sort time slots by start time
+        daySchedule.timeSlots.sort((a, b) => {
+            return this.timeToMinutes(a.startTime) - this.timeToMinutes(b.startTime);
+        });
+
+        // Update timetable in database
+        await this.updateTimetable(currentTimetable);
+        
+        // Refresh display
+        this.displayTimetable(currentTimetable);
+    }
+
+    /**
+     * Get current user's timetable
+     */
+    async getCurrentTimetable() {
+        const token = localStorage.getItem('token');
+        if (!token) {
+            return this.getEmptyTimetable();
+        }
+
+        try {
+            const response = await fetch('/api/timetable/my-timetable', {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                if (data.hasTimetable) {
+                    return data.timetable;
+                }
+            }
+        } catch (error) {
+            console.error('Error fetching timetable:', error);
+        }
+
+        return this.getEmptyTimetable();
+    }
+
+    /**
+     * Get empty timetable structure
+     */
+    getEmptyTimetable() {
+        return {
+            schedule: this.days.map(day => ({ day, timeSlots: [] })),
+            officeHours: []
+        };
+    }
+
+    /**
+     * Update timetable in database
+     */
+    async updateTimetable(timetableData) {
+        const token = localStorage.getItem('token');
+        if (!token) {
+            throw new Error('Authentication required');
+        }
+
+        const response = await fetch('/api/timetable/update', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify(timetableData)
+        });
+
+        if (!response.ok) {
+            const error = await response.json();
+            throw new Error(error.error || 'Failed to update timetable');
+        }
+
+        return await response.json();
+    }
+
+    /**
+     * Load and display current timetable
+     */
+    async loadCurrentTimetable() {
+        try {
+            const timetable = await this.getCurrentTimetable();
+            this.displayTimetable(timetable);
+            
+            // Highlight current day by default
+            const currentDay = this.getCurrentDay();
+            this.highlightSelectedDay(currentDay);
+        } catch (error) {
+            console.error('Error loading timetable:', error);
+            this.showNotification('Failed to load timetable', 'error');
+        }
+    }
+
+    /**
+     * Display timetable in the UI
+     */
+    displayTimetable(timetable) {
+        if (!timetable || !timetable.schedule) {
+            this.weeklyTimetableContainer.innerHTML = `
+                <div class="empty-state">
+                    <i class="fas fa-calendar-plus"></i>
+                    <p>No timetable entries yet</p>
+                    <p>Click "Add Slot" to create your schedule</p>
+                </div>
+            `;
+            return;
+        }
+
+        // Display complete weekly timetable
+        this.displayWeeklyTimetable(timetable);
+    }
+
+    /**
+     * Display complete weekly timetable in tabular format
+     */
+    displayWeeklyTimetable(timetable) {
+        let html = '<div class="weekly-timetable">';
+        html += '<h3>Weekly Timetable</h3>';
+        html += '<div class="timetable-table">';
+        
+        // Table header
+        html += '<div class="table-header">';
+        html += '<div class="time-column">Time</div>';
+        this.days.forEach(day => {
+            html += `<div class="day-column">${this.capitalizeFirst(day)}</div>`;
+        });
+        html += '</div>';
+        
+        // Get all unique time slots across the week
+        const allTimeSlots = this.getAllTimeSlots(timetable);
+        
+        // Create rows for each time slot
+        allTimeSlots.forEach(timeSlot => {
+            html += '<div class="table-row">';
+            html += `<div class="time-column">${timeSlot.startTime} - ${timeSlot.endTime}</div>`;
+            
+            // For each day, show what's scheduled at this time
+            this.days.forEach(day => {
+                const daySchedule = timetable.schedule.find(s => s.day === day);
+                const slotAtThisTime = daySchedule ? 
+                    daySchedule.timeSlots.find(slot => 
+                        slot.startTime === timeSlot.startTime && slot.endTime === timeSlot.endTime
+                    ) : null;
+                
+                if (slotAtThisTime) {
+                    html += `
+                        <div class="day-column has-class ${slotAtThisTime.type}">
+                            <div class="class-info">
+                                <div class="subject">${slotAtThisTime.subject}</div>
+                                <div class="room">${slotAtThisTime.room}</div>
+                                <div class="class-name">${slotAtThisTime.class}</div>
+                                ${slotAtThisTime.note ? `<div class="note">${slotAtThisTime.note}</div>` : ''}
+                            </div>
+                            <button class="delete-slot-btn" onclick="staffDashboard.deleteTimeSlot('${day}', ${daySchedule.timeSlots.indexOf(slotAtThisTime)})">
+                                <i class="fas fa-trash"></i>
+                            </button>
+                        </div>
+                    `;
+                } else {
+                    html += '<div class="day-column empty-slot">-</div>';
+                }
+            });
+            
+            html += '</div>';
+        });
+        
+        html += '</div>';
+        html += '</div>';
+        
+        this.weeklyTimetableContainer.innerHTML = html;
+    }
+
+    /**
+     * Get all unique time slots across the week
+     */
+    getAllTimeSlots(timetable) {
+        const timeSlots = new Set();
+        
+        timetable.schedule.forEach(daySchedule => {
+            daySchedule.timeSlots.forEach(slot => {
+                timeSlots.add(`${slot.startTime}-${slot.endTime}`);
+            });
+        });
+        
+        // Convert to array and sort by start time
+        return Array.from(timeSlots)
+            .map(timeRange => {
+                const [startTime, endTime] = timeRange.split('-');
+                return { startTime, endTime };
+            })
+            .sort((a, b) => this.timeToMinutes(a.startTime) - this.timeToMinutes(b.startTime));
+    }
+
+    /**
+     * Display schedule for a specific day (kept for backward compatibility)
+     */
+    displayDaySchedule(timetable, day) {
+        const daySchedule = timetable.schedule.find(s => s.day === day);
+        
+        if (!daySchedule || daySchedule.timeSlots.length === 0) {
+            this.timetableContent.innerHTML = `
+                <div class="empty-state">
+                    <i class="fas fa-calendar-day"></i>
+                    <p>No classes scheduled for ${this.capitalizeFirst(day)}</p>
+                </p>
+            `;
+            return;
+        }
+
+        let html = `<div class="day-schedule">`;
+        html += `<h3>${this.capitalizeFirst(day)} Schedule</h3>`;
+        
+        daySchedule.timeSlots.forEach((slot, index) => {
+            html += `
+                <div class="time-slot ${slot.type}">
+                    <div class="slot-header">
+                        <span class="time">${slot.startTime} - ${slot.endTime}</span>
+                        <span class="type-badge ${slot.type}">${slot.type}</span>
+                    </div>
+                    <div class="slot-details">
+                        <div class="subject">${slot.subject}</div>
+                        <div class="class-room">
+                            <span class="class">${slot.class}</span>
+                            <span class="room">${slot.room}</span>
+                        </div>
+                    </div>
+                    <button class="delete-slot-btn" onclick="staffDashboard.deleteTimeSlot('${day}', ${index})">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </div>
+            `;
+        });
+        
+        html += `</div>`;
+        this.timetableContent.innerHTML = html;
+    }
+
+    /**
+     * Display office hours
+     */
+    displayOfficeHours(officeHours) {
+        if (!officeHours || officeHours.length === 0) {
+            this.officeHoursList.innerHTML = `
+                <div class="empty-state">
+                    <i class="fas fa-clock"></i>
+                    <p>No office hours set</p>
+                </div>
+            `;
+            return;
+        }
+
+        let html = '';
+        officeHours.forEach((oh, index) => {
+            html += `
+                <div class="office-hour-item">
+                    <div class="oh-day">${this.capitalizeFirst(oh.day)}</div>
+                    <div class="oh-time">${oh.startTime} - ${oh.endTime}</div>
+                    <div class="oh-location">${oh.location}</div>
+                    <button class="delete-oh-btn" onclick="staffDashboard.deleteOfficeHour(${index})">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </div>
+            `;
+        });
+        
+        this.officeHoursList.innerHTML = html;
+    }
+
+    /**
+     * Delete a time slot
+     */
+    async deleteTimeSlot(day, index) {
+        if (!confirm('Are you sure you want to delete this time slot?')) {
+            return;
+        }
+
+        try {
+            const timetable = await this.getCurrentTimetable();
+            const daySchedule = timetable.schedule.find(s => s.day === day);
+            
+            if (daySchedule && daySchedule.timeSlots[index]) {
+                daySchedule.timeSlots.splice(index, 1);
+                await this.updateTimetable(timetable);
+                this.displayTimetable(timetable);
+                this.showNotification('Time slot deleted successfully!', 'success');
+            }
+        } catch (error) {
+            this.showNotification(`Failed to delete time slot: ${error.message}`, 'error');
+        }
+    }
+
+    /**
+     * Delete office hour
+     */
+    async deleteOfficeHour(index) {
+        if (!confirm('Are you sure you want to delete this office hour?')) {
+            return;
+        }
+
+        try {
+            const timetable = await this.getCurrentTimetable();
+            if (timetable.officeHours[index]) {
+                timetable.officeHours.splice(index, 1);
+                await this.updateTimetable(timetable);
+                this.displayTimetable(timetable);
+                this.showNotification('Office hour deleted successfully!', 'success');
+            }
+        } catch (error) {
+            this.showNotification(`Failed to delete office hour: ${error.message}`, 'error');
+        }
+    }
+
+    /**
+     * Get current day name
+     */
+    getCurrentDay() {
+        const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+        const today = new Date().getDay();
+        return days[today];
+    }
+
+    /**
+     * Capitalize first letter
+     */
+    capitalizeFirst(str) {
+        return str.charAt(0).toUpperCase() + str.slice(1);
+    }
+
+    /**
+     * Convert time to minutes for sorting
+     */
+    timeToMinutes(time) {
+        const [hours, minutes] = time.split(':').map(Number);
+        return hours * 60 + minutes;
+    }
+
+    // Add days array property
+    get days() {
+        return ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+    }
+
+    /**
+     * Switch between timetable tabs
+     */
+    async switchTimetableTab(clickedTab) {
+        // Update active tab
+        document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+        clickedTab.classList.add('active');
+        
+        // Get the selected day
+        const selectedDay = clickedTab.dataset.day;
+        
+        // Load and display complete weekly timetable
+        try {
+            const timetable = await this.getCurrentTimetable();
+            this.displayWeeklyTimetable(timetable);
+            
+            // Highlight the selected day in the table
+            this.highlightSelectedDay(selectedDay);
+        } catch (error) {
+            console.error('Error switching timetable tab:', error);
+            this.showNotification('Failed to load timetable for selected day', 'error');
+        }
+    }
+
+    /**
+     * Highlight the selected day in the weekly timetable
+     */
+    highlightSelectedDay(selectedDay) {
+        // Remove previous highlights
+        document.querySelectorAll('.day-column').forEach(col => {
+            col.classList.remove('selected-day');
+        });
+        
+        // Add highlight to the selected day column
+        const dayIndex = this.days.indexOf(selectedDay);
+        if (dayIndex !== -1) {
+            const dayColumns = document.querySelectorAll(`.table-row .day-column:nth-child(${dayIndex + 2})`);
+            dayColumns.forEach(col => {
+                col.classList.add('selected-day');
+            });
+        }
+        
+
+    }
+
+    // ===== NEW MANAGEMENT PANEL METHODS =====
+
+
+
+    /**
+     * Refresh timetable
+     */
+    async refreshTimetable() {
+        try {
+            await this.loadCurrentTimetable();
+            this.showNotification('Timetable refreshed successfully!', 'success');
+        } catch (error) {
+            this.showNotification('Failed to refresh timetable', 'error');
+        }
+    }
+
+
 }
 
 // Initialize the dashboard when the page loads
